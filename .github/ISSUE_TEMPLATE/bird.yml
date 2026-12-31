@@ -1,0 +1,16 @@
+name: 鳥類資料更正
+description: 名稱、描述、棲地或照片出處有誤
+labels: [data]
+body:
+  - type: input
+    id: bird
+    attributes:
+      label: 哪一種鳥
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: 應該改成什麼，依據是什麼
+    validations:
+      required: true

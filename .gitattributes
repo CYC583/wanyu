@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.onnx binary
+*.task binary
+*.wasm binary
+*.exe binary
+public/mediapipe/** linguist-vendored
+public/ort/** linguist-vendored
+tools/** linguist-documentation

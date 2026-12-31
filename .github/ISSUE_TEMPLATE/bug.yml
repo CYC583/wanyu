@@ -1,0 +1,23 @@
+name: 回報問題
+description: 畫面、手勢或題目不正常
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生什麼事
+      description: 你做了什麼、看到什麼、原本以為會怎樣。有截圖更好。
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: 電腦與瀏覽器
+      placeholder: 例如 Windows 11，Chrome 150
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: 怎麼開啟的
+      options: [線上版, 下載 zip, 自己從原始碼執行]

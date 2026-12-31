@@ -1,0 +1,32 @@
+{
+  "name": "wanyu",
+  "private": true,
+  "version": "2.0.0",
+  "description": "200 萬顆粒子組成 125 種台南的鳥",
+  "license": "MIT",
+  "homepage": "https://cyc583.github.io/wanyu/",
+  "repository": "github:CYC583/wanyu",
+  "engines": { "node": ">=22" },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "node serve.mjs",
+    "test": "vitest run",
+    "launcher": "cd launcher && GOOS=windows GOARCH=amd64 go build -trimpath -o wanyu.exe serve.go"
+  },
+  "dependencies": {
+    "@fontsource/cactus-classical-serif": "^6.0.1",
+    "@fontsource/chocolate-classical-sans": "^6.0.1",
+    "@huggingface/transformers": "^4.4.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "read-excel-file": "^9.3.34"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
