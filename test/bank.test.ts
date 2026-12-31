@@ -95,6 +95,7 @@ describe('匯入匯出的防護', () => {
     };
     await expect(cleanZip(zip('<row r="2"><c s="1" r="XFD1048576"/></row>'))).rejects.toThrow('範圍');
     await expect(cleanZip(zip('<x:c r="&#65;1"/>'))).rejects.toThrow('範圍');
+    for (const bad of ['<c x=">" r="XFD9"/>', '<c a:r="A999999"/>', '<c s="1"r="XFD9"/>', '<c r=A1/>', '<row/>'.repeat(5001)]) await expect(cleanZip(zip(bad))).rejects.toThrow();
     await cleanZip(zip('<row r="2"><c r="B2" t="s"/></row>'));
   });
   it('檔案不能用時，說明原因與可以用的大小', async () => {

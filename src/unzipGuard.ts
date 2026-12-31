@@ -3,13 +3,27 @@ const MAX_ENTRIES = 500;
 /** 題庫最多 300 題、4 欄，留足餘裕 */
 const MAX_ROW = 5000;
 const MAX_COL = 2;
+const MAX_CELLS = 50_000;
 export class TooBig extends Error {}
 
-/** 儲存格寫在很遠的位置（例如 XFD1048576）會讓解析器配置上百億格 */
+/**
+ * 儲存格寫在很遠的位置（例如 XFD1048576）會讓解析器配置上百億格。
+ * 每個 c、row 標籤都要完整看懂才放行，看不懂就拒絕，不略過。
+ */
 function assertCells(xml: string) {
-  for (const [, ref] of xml.matchAll(/<(?:[\w.-]+:)?(?:c|row)\s(?:[^>]*?\s)?r\s*=\s*["']([^"']*)["']/g)) {
-    const m = /^([A-Z]*)(\d+)$/.exec(ref);
-    if (!m || m[1].length > MAX_COL || Number(m[2]) > MAX_ROW) throw new TooBig('表格範圍太大');
+  const strict = /<(?:[\w.-]+:)?(c|row)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*\/?>/y;
+  let rows = 0;
+  let cells = 0;
+  for (const { index } of xml.matchAll(/<(?:[^\s<>\/:]+:)?(?:c|row)(?=[\s\/>])/g)) {
+    strict.lastIndex = index;
+    const tag = strict.exec(xml);
+    if (!tag) throw new Error('看不懂的儲存格');
+    if (tag[1] === 'row' ? ++rows > MAX_ROW : ++cells > MAX_CELLS) throw new TooBig('表格範圍太大');
+    for (const [, name, a, b] of tag[2].matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      if (name.split(':').pop() !== 'r') continue;
+      const m = /^([A-Z]*)(\d+)$/.exec(a ?? b);
+      if (!m || m[1].length > MAX_COL || Number(m[2]) > MAX_ROW) throw new TooBig('表格範圍太大');
+    }
   }
 }
 
@@ -52,6 +66,7 @@ export async function cleanZip(file: Blob, max = MAX_UNZIPPED): Promise<Blob> {
   const body: BlobPart[] = [];
   const dir: BlobPart[] = [];
   let dirSize = 0;
+  let kept = 0;
   for (let i = 0; i < entries; i++) {
     if (view.getUint32(at, true) !== 0x02014b50) throw new Error('壓縮檔損壞');
     const method = view.getUint16(at + 10, true);
@@ -65,7 +80,11 @@ export async function cleanZip(file: Blob, max = MAX_UNZIPPED): Promise<Blob> {
     const data = method ? await inflate(raw, max - total) : raw;
     total += data.length;
     if (total > max) throw new TooBig('解壓縮後太大');
-    if (/\.xml$/i.test(new TextDecoder().decode(name))) assertCells(new TextDecoder().decode(data));
+    at += 46 + nameLen + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    // 圖片等其他內容用不到，不交給解析套件
+    if (!/\.(xml|rels)$/i.test(new TextDecoder().decode(name))) continue;
+    assertCells(new TextDecoder().decode(data));
+    kept++;
 
     const head = new DataView(new ArrayBuffer(30));
     const item = new DataView(new ArrayBuffer(46));
@@ -85,12 +104,11 @@ export async function cleanZip(file: Blob, max = MAX_UNZIPPED): Promise<Blob> {
     dir.push(item.buffer, name);
     offset += 30 + nameLen + data.length;
     dirSize += 46 + nameLen;
-    at += 46 + nameLen + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }
   const tail = new DataView(new ArrayBuffer(22));
   tail.setUint32(0, 0x06054b50, true);
-  tail.setUint16(8, entries, true);
-  tail.setUint16(10, entries, true);
+  tail.setUint16(8, kept, true);
+  tail.setUint16(10, kept, true);
   tail.setUint32(12, dirSize, true);
   tail.setUint32(16, offset, true);
   return new Blob([...body, ...dir, tail.buffer]);
