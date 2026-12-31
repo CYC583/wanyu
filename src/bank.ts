@@ -152,10 +152,10 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** 開頭是 = + - @ 的內容會被 Excel 當公式，匯出時擋掉 */
+/** 開頭是 = + - @（含全形、前面有空白）的內容會被 Excel 當公式，匯出時擋掉 */
 const cellOut = (s: string) => {
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = /^\s*[=+\-@＝＋－＠]/.test(s) ? `'${s}` : s;
+  return /[",\r\n\t]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
 export function toCsv(list: Question[]): string {
@@ -172,7 +172,7 @@ export function fromTable(rows: unknown[][]): Question[] {
   if (at < 0) throw new Error('找不到「答案」欄。第一列請放欄名：題目、答案、鳥、解說。');
   const head = rows[at].map((c) => String(c ?? '').trim());
   const col = COLUMNS.map((n) => head.indexOf(n));
-  const get = (r: unknown[], i: number) => (col[i] < 0 ? '' : String(r[col[i]] ?? '').trim().slice(0, MAX_TEXT));
+  const get = (r: unknown[], i: number) => (col[i] < 0 ? '' : String(r[col[i]] ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]+/g, ' ').trim().slice(0, MAX_TEXT));
   const list = rows
     .slice(at + 1)
     .map((r) => makeQuestion(get(r, 0), get(r, 1), get(r, 2), get(r, 3)))

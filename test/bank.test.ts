@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { deflateRawSync } from 'node:zlib';
+import { assertSafeZip } from '../src/unzipGuard';
 import { DEFAULTS, defaultBank, fromTable, isRight, kindOf, letterPool, makeQuestion, orderScore, parseCsv, problemOf, sizeScore, toCsv } from '../src/bank';
 import type { Bird } from '../src/types';
 
@@ -69,5 +71,29 @@ describe('題庫', () => {
     expect(sizeScore(66, 60)).toBe(100);
     expect(sizeScore(72, 60)).toBe(50);
     expect(sizeScore(90, 60)).toBe(0);
+  });
+});
+
+describe('匯入匯出的防護', () => {
+  it('全形、前置空白的公式與換行字元都擋得住', () => {
+    expect(toCsv([makeQuestion('＝1+1', ' =1', '\t@a', 'a\r=1')])).toContain(`'＝1+1,' =1,"'\t@a","a\r=1"`);
+    expect(fromTable([['題目', '答案'], ['a\r\n=1', '翠鳥']])[0].text).toBe('a\n=1');
+    expect(fromTable([['題目', '答案'], ['a\t\u0000b', '翠鳥']])[0].text).toBe('a b');
+  });
+  it('正常的 Excel 可以通過，解壓後過大的會被拒絕，即使謊報大小', async () => {
+    await assertSafeZip(new Blob([readFileSync('examples/題庫範例.xlsx')]));
+    const body = deflateRawSync(Buffer.alloc(40_000_000));
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(8, 10);
+    dir.writeUInt32LE(body.length, 20);
+    dir.writeUInt32LE(10, 24);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(1, 10);
+    end.writeUInt32LE(30 + body.length, 16);
+    await expect(assertSafeZip(new Blob([Buffer.concat([local, body, dir, end])]))).rejects.toThrow('太大');
   });
 });

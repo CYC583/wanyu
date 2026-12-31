@@ -1,5 +1,6 @@
 import { KIND_NAMES, defaultBank, fromTable, kindOf, makeQuestion, parseCsv, problemOf, toCsv, type BankStore, type Question } from './bank';
 import { h } from './dom';
+import { assertSafeZip } from './unzipGuard';
 import type { Bird } from './types';
 
 const MAX_BYTES = 3_000_000;
@@ -8,8 +9,9 @@ async function readFile(file: File): Promise<Question[]> {
   if (file.size > MAX_BYTES) throw new Error('檔案超過 3 MB。');
   if (/\.xlsx$/i.test(file.name)) {
     const { readSheet } = await import('read-excel-file/browser');
-    const rows = await readSheet(file).catch(() => {
-      throw new Error('這不是有效的 Excel 檔，請另存成 .xlsx 再試。');
+    const rows = await assertSafeZip(file).then(() => readSheet(file)).catch((e) => {
+      console.error(e);
+      throw new Error('這不是有效的 Excel 檔，或內容太大。請另存成 .xlsx 再試。');
     });
     return fromTable(rows as unknown[][]);
   }
