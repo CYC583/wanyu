@@ -1,4 +1,4 @@
-import { BLANK, KIND_NAMES, answersOf, findBird, homeBirds, isRight, kindOf, letterPool, orderOf, orderScore, problemOf, shuffle, sizeAnswer, sizeScore, subjectOf, type BankStore, type Kind, type Question } from './bank';
+import { BLANK, KIND_NAMES, answersOf, findBird, homeBirds, isRight, kindOf, letterPool, makeQuestion, orderOf, orderScore, problemOf, shuffle, sizeAnswer, sizeScore, subjectOf, type BankStore, type Kind, type Question } from './bank';
 import { h } from './dom';
 import { HABITATS } from './habitat';
 import { HOMES } from './questions';
@@ -73,7 +73,8 @@ interface Host {
   rankSketch(mask: Mask): Promise<number[] | null>;
   rankText(text: string): Promise<number[]>;
   edit(): void;
-  leave(): void;
+  /** met：在圖鑑裡剛答對的鳥 */
+  leave(met?: number): void;
   hands(): void;
   handsOn(): boolean;
   openBird(id: number): void;
@@ -85,6 +86,8 @@ export class Quiz {
   wipe = new Float32Array(WIPE_W * WIPE_H);
   pad: SketchPad | null = null;
   private rules: Rules = MODES[0];
+  /** 從圖鑑點剪影進來，只考這一隻 */
+  private target = -1;
   private practice: Kind | null = null;
   private maker!: Maker;
   private queue: Question[] = [];
@@ -173,8 +176,14 @@ export class Quiz {
     inputs[0].focus({ preventScroll: true });
   }
 
-  start(rules: Rules, names = ['你'], practice: Kind | null = null, trial = false) {
+  /** 圖鑑裡點剪影：撥開霧，認出牠 */
+  challenge(id: number) {
+    this.start({ id: 'meet', title: '認識一隻鳥', line: '', count: 1 }, ['你'], 'fog', false, id);
+  }
+
+  start(rules: Rules, names = ['你'], practice: Kind | null = null, trial = false, target = -1) {
     this.stop();
+    this.target = target;
     this.trial = trial;
     this.rules = rules;
     this.practice = practice;
@@ -227,7 +236,7 @@ export class Quiz {
       const round = Math.floor(this.at / this.players.length);
       const last = this.queue[this.at - 1];
       const kind = this.practice ?? kindFor(this.rules.id, round) ?? (seat && last ? kindOf(last, this.host.birds) : this.maker.nextKind());
-      this.queue[this.at] = this.maker.make(kind);
+      this.queue[this.at] = this.target < 0 ? this.maker.make(kind) : makeQuestion('', shortName(this.host.birds[this.target]));
     }
     if (this.rules.id === 'journey') this.host.hour(hourFor(this.at));
     if (this.players.length > 1) return this.handOver();
@@ -256,6 +265,7 @@ export class Quiz {
     const { rules, players, practice } = this;
     const { records, birds, root } = this.host;
     this.stop();
+    if (this.target >= 0) return this.host.leave(this.fresh.has(this.target) ? this.target : undefined);
     this.set({ k: 'idle' });
     sound.finish();
     const party = players.length > 1;
@@ -355,7 +365,7 @@ export class Quiz {
           h('span', { className: 'score' }),
           hint,
           h('button', { type: 'button', textContent: '手勢', data: { hand: '' }, aria: { pressed: String(this.host.handsOn()) }, onclick: () => this.host.hands() }),
-          h('button', { type: 'button', textContent: '結束', onclick: () => (this.at || this.players[0].score ? this.finish() : this.intro()) })),
+          h('button', { type: 'button', textContent: '結束', onclick: () => (this.at || this.players[0].score || this.target >= 0 ? this.finish() : this.intro()) })),
         this.rules.seconds ? h('progress', { className: 'clock', max: this.rules.seconds, value: this.left, aria: { label: '剩餘時間' } }) : null,
         h('p', { className: 'sentence' }, before ?? '', blank, after ?? ''),
         h('p', { className: 'tell', role: 'status', textContent: HOW[kind] })),
@@ -826,7 +836,7 @@ export class Quiz {
       this.at++;
       this.next();
     };
-    const next = h('button', { type: 'button', className: 'solid', textContent: last ? '看成績' : '下一題', onclick: go });
+    const next = h('button', { type: 'button', className: 'solid', textContent: this.target >= 0 ? (good ? '放牠飛上天' : '回圖鑑') : last ? '看成績' : '下一題', onclick: go });
     // 送鳥回家的棲地留在畫面上，鳥才有地方站
     if (kind === 'home') root.querySelector('.act')!.prepend(next);
     else root.querySelector('.act')!.replaceChildren(next);

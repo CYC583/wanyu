@@ -80,7 +80,7 @@ export class GpuRenderer implements Renderer {
   particles: number;
   private ctx: GPUCanvasContext;
   private uniforms = new Float32Array(280);
-  private birdData = new Float32Array(BIRDS * 8);
+  private birdData = new Float32Array(BIRDS * 12);
   private uBuf: GPUBuffer;
   private bBuf: GPUBuffer;
   private pBuf!: GPUBuffer;
@@ -140,7 +140,7 @@ export class GpuRenderer implements Renderer {
     });
 
     const uBuf = device.createBuffer({ size: 1120, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const bBuf = storage(BIRDS * 32);
+    const bBuf = storage(BIRDS * 48);
     const { VERTEX: V, FRAGMENT: F, COMPUTE: C } = GPUShaderStage;
     const l0 = device.createBindGroupLayout({
       entries: [
@@ -203,7 +203,7 @@ export class GpuRenderer implements Renderer {
     for (let start = 0; start < capacity; start += chunk) {
       const count = Math.min(chunk, capacity - start);
       for (let i = 0; i < count; i++) {
-        const o = i * 8;
+        const o = i * 12;
         f[o] = (Math.random() - 0.5) * 46;
         f[o + 1] = Math.random() * 0.12;
         f[o + 2] = 4 - Math.random() * 34;
@@ -244,11 +244,13 @@ export class GpuRenderer implements Renderer {
     const shares = new Map(scene.featured.map((f) => [f.id, f.share]));
     for (let i = 0; i < BIRDS; i++) {
       const p = scene.places[i];
-      const o = i * 8;
+      const o = i * 12;
       const n = this.particles * (shares.get(i) ?? 0) + (this.particles / BIRDS) * rest;
       const spacing = Math.sqrt(this.areas[i] / Math.max(1, n));
       const radius = Math.max(0.95, spacing * 1.45);
-      this.birdData.set([p.x, p.y, p.z, p.scale, p.yaw, p.dim, (radius / this.res) * p.scale, this.feet[i]], o);
+      const d = [p.x - this.birdData[o], p.y - this.birdData[o + 1], p.z - this.birdData[o + 2]];
+      const go = p.fly && Math.hypot(...d) < 0.4 ? d : [0, 0, 0];
+      this.birdData.set([p.x, p.y, p.z, p.scale, p.yaw, p.dim, (radius / this.res) * p.scale, this.feet[i], ...go, 0], o);
     }
     const f = (k: number) => forces[k] ?? { x: 0, y: 0, vx: 0, vy: 0, radius: 1, strength: 0 };
     const [a, b] = [f(0), f(1)];
@@ -373,14 +375,14 @@ export class CanvasRenderer implements Renderer {
       c.y += (p.y - c.y) * k;
       c.z += (p.z - c.z) * k;
       c.s += (p.scale - c.s) * k;
-      c.a += (1 - p.dim - c.a) * k;
+      c.a += ((p.dim > 1.5 ? 1 : 1 - p.dim) - c.a) * k;
       const q = cam.d / (cam.d - c.z);
       const sx = cam.ex + (c.x - cam.ex) * q;
       const sy = cam.ey + (c.y - cam.ey) * q;
       const size = ((c.s * q) / (r - l)) * W;
       const mist = i === scene.featured[0]?.id ? scene.mist : 0;
       g.globalAlpha = c.a;
-      g.filter = mist > 0.01 ? `blur(${(mist * size * 0.12).toFixed(1)}px) grayscale(${Math.min(1, mist * 1.6)})` : 'none';
+      g.filter = mist > 0.01 ? `blur(${(mist * size * 0.12).toFixed(1)}px) grayscale(${Math.min(1, mist * 1.6)})` : p.dim > 1.5 ? 'brightness(0.16) saturate(0.4)' : 'none';
       g.drawImage(this.layers.sprites[i], ((sx - l) / (r - l)) * W - size / 2, (1 - (sy - b) / (t - b)) * H - size * this.feet[i], size, size);
     }
     g.globalAlpha = 1;

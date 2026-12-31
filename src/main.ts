@@ -8,7 +8,7 @@ import { $, h } from './dom';
 import { CanvasRenderer, GpuRenderer, QUALITY, requestDevice, type Renderer } from './engine';
 import { HABITATS } from './habitat';
 import type { Hand, HandTracker } from './hands';
-import { crowdLayout, flight, focusLayout, habitatLayout, lengthLayout, orderLayout, project, recede, resultLayout, similarLayout, span, type Area, type Camera, type Layout } from './layout';
+import { crowdLayout, flight, focusLayout, habitatLayout, lengthLayout, orderLayout, project, recede, resultLayout, roam, similarLayout, skyLayout, span, type Area, type Camera, type Layout } from './layout';
 import { BankStore } from './bank';
 import { openEditor } from './editor';
 import { HandGuide, type Tip } from './handGuide';
@@ -18,7 +18,7 @@ import { fillHoles, thumb, toTensor } from './silhouette';
 import { SketchPad } from './sketch';
 import { DUSK, HOURS, turnTo } from './sky';
 import { sound } from './sound';
-import { Records } from './modes';
+import { Records, nextRank, rankOf } from './modes';
 import { BIRDS, TEX, type Bird, type Force, type Place, type Scene } from './types';
 
 type Mode = 'flock' | 'results' | 'focus' | 'quiz';
@@ -141,11 +141,8 @@ function relayout() {
   base =
     state.arrangement === 'length' ? lengthLayout(birds, flock, text)
     : state.arrangement === 'habitat' ? habitatLayout(birds, flock, HABITATS, text)
+    : state.arrangement === 'seen' ? skyNow(flock)
     : similarLayout(birds, flock, text);
-  if (state.arrangement === 'seen') {
-    // 還沒認識的鳥隱在霧裡
-    base = { ...base, places: base.places.map((p, i) => (records.seen.has(birds[i].no) ? p : { ...p, dim: 0.8 })) };
-  }
   if (state.mode === 'results') layout = resultLayout(birds, state.hits.map((x) => x.bird), areaFor('results'), base.places);
   else if (state.mode === 'focus') layout = focusLayout(birds, [state.focus, state.compare].filter((i) => i >= 0), areaFor('focus'), base.places);
   else if (state.mode === 'quiz') layout = quizLayout(quiz.view);
@@ -154,6 +151,44 @@ function relayout() {
   hover = -1;
   placeLabels();
   settle();
+}
+
+// ---------- 我的圖鑑 ----------
+
+const met = (id: number) => records.seen.has(birds[id].no);
+const inSky = () => state.mode === 'flock' && state.arrangement === 'seen';
+/** 圖鑑裡飛的鳥：home 是飛行的基準，lure 是鳥群被吸引或驚飛的程度 */
+const roost = { sky: { x0: 0, x1: 0, y0: 0, y1: 0 }, home: [] as Place[], x: 0, y: 0, at: -1e9, scared: -1e9, lure: 0 };
+
+function skyNow(a: Area): Layout {
+  const l = skyLayout(birds, (b) => met(b.id), a, 34 * perPx());
+  const n = records.seen.size;
+  const next = nextRank(n);
+  l.labels[0].text = n ? `${rankOf(n)}　${n} 種在飛${next ? `，再 ${next[0] - n} 種升為${next[1]}` : ''}` : '你的天空還是空的';
+  if (l.labels[1]) l.labels[1].text = `還沒認識 ${BIRDS - n} 種，點剪影猜牠是誰`;
+  Object.assign(roost, { sky: l.sky, home: l.places });
+  return { places: [...l.places], labels: l.labels };
+}
+
+/** 滑鼠或手到了天空的這一點 */
+function lureTo(x: number, y: number) {
+  if (inSky()) Object.assign(roost, { x, y, at: performance.now() });
+}
+
+function flySky(now: number, dt: number) {
+  const { sky, home } = roost;
+  const near = roost.y > sky.y0 - 0.2 && now - roost.at < 2600;
+  const want = now - roost.scared < 700 ? -1 : near ? 1 : 0;
+  roost.lure += (want - roost.lure) * (1 - Math.exp(-dt * (want < 0 ? 9 : 1.6)));
+  for (let i = 0; i < BIRDS; i++) {
+    // 指著的那隻停下來，才點得到
+    if (!met(i) || i === hover) continue;
+    const p = (layout.places[i] = roam(birds[i], now / 1000, sky, home[i], roost, roost.lure));
+    const r = boxOf(i, p);
+    buttons[i].style.transform = `translate(${r.x}px,${r.y}px)`;
+    buttons[i].style.width = `${r.w}px`;
+    buttons[i].style.height = `${r.h}px`;
+  }
 }
 
 function quizLayout(v: View): Layout {
@@ -336,6 +371,7 @@ function buildLabels() {
     el.addEventListener('click', () => {
       if (dragged) return;
       if (state.mode === 'quiz') quiz.caught(b.id);
+      else if (inSky() && !met(b.id)) startQuiz(b.id);
       else openBird(b.id);
     });
     el.addEventListener('pointerdown', (e) => {
@@ -412,7 +448,8 @@ function placeLabels() {
     const w = Math.max(24, r.w);
     const hh = Math.max(24, r.h);
     el.style.cssText = `transform:translate(${r.x - (w - r.w) / 2}px,${r.y - (hh - r.h)}px);width:${w}px;height:${hh}px`;
-    const name = shortName(birds[id]);
+    const unknown = flock && state.arrangement === 'seen' && !met(id);
+    const name = unknown ? '這是誰？' : shortName(birds[id]);
     const ordering = !!crowd && (v.k === 'order' || v.k === 'home');
     el.setAttribute('aria-pressed', String(v.k === 'home' && v.sel === id));
     // 夜裡找鳥時不能洩漏名字，讀屏改用外觀描述
@@ -426,7 +463,7 @@ function placeLabels() {
       el.setAttribute('aria-label', secret ? birds[id].clue : v.k === 'order' ? `${name}，第 ${v.ids.indexOf(id) + 1} 個，左右鍵移動` : v.k === 'home' ? `${name}，按一下選起來` : name);
       return;
     }
-    el.setAttribute('aria-label', `${name}，體長約 ${birds[id].cm} 公分${why ? `，${why}` : ''}`);
+    el.setAttribute('aria-label', unknown ? '還沒認識的鳥，按下去猜牠是誰' : `${name}，體長約 ${birds[id].cm} 公分${why ? `，${why}` : ''}`);
   });
   // 結果依名次排進 Tab 順序
   if (top.length) $('labels').append(...top.map((id) => buttons[id]));
@@ -753,26 +790,34 @@ function makeQuiz() {
     },
     rankText: async (text) => rankText(withAliases(text), await ai.text(withAliases(text)), lib.text, birds.length).map((x) => x.bird),
     edit: editBank,
-    leave: endQuiz,
+    leave: (id) => endQuiz(id),
     hands: () => void toggleHands(),
     handsOn: () => !!tracker,
     openBird: (id) => openBird(id),
   });
 }
 
-function startQuiz() {
+function startQuiz(target = -1) {
   if (sketchOpen()) toggleSketch(false);
   history.replaceState(null, '', location.pathname);
   state.hits = [];
   setMode('quiz');
-  quiz.intro();
+  if (target >= 0) quiz.challenge(target);
+  else quiz.intro();
   ai.warm('shape').catch((e) => console.error(e));
 }
 
-function endQuiz() {
+function endQuiz(id = -1) {
   toFlock();
-  $('quizOpen').focus({ preventScroll: true });
-
+  if (id < 0) return $('quizOpen').focus({ preventScroll: true });
+  // 剛認識的鳥從天空中央綻開，加入鳥群
+  const { sky } = roost;
+  scene.burst = { x: (sky.x0 + sky.x1) / 2, y: (sky.y0 + sky.y1) / 2, age: 0, power: calmQuery.matches ? 0 : 1 };
+  Object.assign(roost, { x: scene.burst.x, y: scene.burst.y, at: performance.now() });
+  sound.finish();
+  note(`${shortName(birds[id])}加入你的鳥群了`);
+  buttons[id].focus({ preventScroll: true });
+  setHover(-1);
 }
 
 /** 把畫面座標換成鳥圖層座標，擦掉那裡的霧 */
@@ -944,6 +989,7 @@ function tipsNow(): Tip[] {
     return [{ move: 'pinch', text: '捏一下，點選' }];
   }
   if (state.mode === 'focus') return [{ move: 'pinch', text: '捏住左右移，轉動' }, { move: 'two', text: '兩手拉開，放大' }, { move: 'fist', text: '握拳停一下，返回' }];
+  if (inSky()) return [{ move: 'open', text: '手到哪，鳥就飛到哪' }, { move: 'pinch', text: '捏一下，選這隻鳥' }];
   return [{ move: 'open', text: '張開手，推開鳥群' }, { move: 'pinch', text: '捏一下，選這隻鳥' }, { move: 'two', text: '兩手拉開，放大' }, ...(state.mode === 'results' ? [{ move: 'fist', text: '握拳停一下，返回' } as Tip] : [])];
 }
 
@@ -988,6 +1034,7 @@ function handleHands(hands: Hand[], now: number): Force[] {
       const id = over?.dataset.bird;
       setHover(id === undefined ? -1 : Number(id));
       Object.assign(lamp, { x: cam.win.l + main.x * (cam.win.r - cam.win.l), y: cam.win.t - main.y * (cam.win.t - cam.win.b) });
+      lureTo(lamp.x, lamp.y);
       if (main.pose === 'pinch' && !grab.on) {
         Object.assign(grab, { on: true, x, y, moved: 0, target: over, pen: penPad()?.contains(x, y) ?? false });
         if (grab.pen) penPad()!.down(x, y);
@@ -1112,7 +1159,7 @@ function drawHands(hands: Hand[], hint: string, fist: number) {
 
 // ---------- 指標、縮放、鍵盤 ----------
 
-const pointer = { x: 0, y: 0, vx: 0, vy: 0, inside: false, down: false, moved: 0 };
+const pointer = { x: 0, y: 0, vx: 0, vy: 0, inside: false, down: false, moved: 0, px: 0, py: 0 };
 const clampYaw = (v: number) => Math.max(-0.95, Math.min(0.95, v));
 
 function setZoom(v: number, px: number, py: number) {
@@ -1148,13 +1195,13 @@ function wireInput() {
       if (pointer.down && sizing()) quiz.tapeMove(tapeAt(e.clientX));
       if (e.target === stage) rubFog(e.clientX, e.clientY, Math.min(0.6, (Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) / vh()) * 11));
     }
-    const dt = 1 / 60;
-    pointer.vx += ((e.clientX - pointer.x) / dt - pointer.vx) * 0.35;
-    pointer.vy += ((e.clientY - pointer.y) / dt - pointer.vy) * 0.35;
+    // 剛從別處移進來時，不把跳過的距離當成速度
+    if (!pointer.inside) Object.assign(pointer, { px: e.clientX, py: e.clientY });
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.inside = e.target === stage || !!(e.target as Element)?.closest?.('#labels');
     lastInput = performance.now();
+    if (pointer.inside) lureTo(cam.win.l + (e.clientX / vw()) * (cam.win.r - cam.win.l), cam.win.t - (e.clientY / vh()) * (cam.win.t - cam.win.b));
     if (quiz.view.k === 'night') Object.assign(lamp, { x: cam.win.l + (e.clientX / vw()) * (cam.win.r - cam.win.l), y: cam.win.t - (e.clientY / vh()) * (cam.win.t - cam.win.b) });
   });
   stage.addEventListener('pointerdown', (e) => {
@@ -1162,6 +1209,10 @@ function wireInput() {
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.vx = pointer.vy = 0;
+    if (inSky()) {
+      lureTo(cam.win.l + (e.clientX / vw()) * (cam.win.r - cam.win.l), cam.win.t - (e.clientY / vh()) * (cam.win.t - cam.win.b));
+      roost.scared = performance.now();
+    }
     if (sizing()) quiz.tapeDown(tapeAt(e.clientX), tapeAt(e.clientX + 26) - tapeAt(e.clientX) || 2);
   });
   const release = () => {
@@ -1279,6 +1330,9 @@ function resize() {
 
 // ---------- 主迴圈 ----------
 
+/** 滑鼠撥動的力道：一動就有輕輕的反應，愈快愈強 */
+const stir = (speed: number) => Math.min(0.78, 0.13 * Math.min(1, speed / 0.05) + speed * 0.36);
+
 let lastInput = performance.now();
 let wasResting = false;
 const hands0 = () => !!tracker?.hands.length;
@@ -1312,14 +1366,18 @@ function tick(now: number) {
   const ex = calm ? 0 : (pointer.x / vw() - 0.5) * 2.4;
   cam.ex += (ex - cam.ex) * (1 - Math.exp(-dt * 3));
 
-  pointer.vx *= Math.exp(-dt * 9);
-  pointer.vy *= Math.exp(-dt * 9);
+  // 用每格實際走的距離算速度，不受滑鼠回報頻率影響
+  const ease = 1 - Math.exp(-dt * 16);
+  pointer.vx += ((pointer.x - pointer.px) / Math.max(raw, 1 / 240) - pointer.vx) * ease;
+  pointer.vy += ((pointer.y - pointer.py) / Math.max(raw, 1 / 240) - pointer.vy) * ease;
+  pointer.px = pointer.x;
+  pointer.py = pointer.y;
   const forces: Force[] = [];
   const w = cam.win;
   const speed = Math.hypot(pointer.vx, pointer.vy) / vh();
-  if (pointer.inside && speed > 0.25 && state.mode !== 'quiz' && !(state.mode === 'focus' && pointer.down)) {
+  if (pointer.inside && speed > 0.004 && state.mode !== 'quiz' && !(inSky() && roost.lure > 0.05 && w.t - (pointer.y / vh()) * (w.t - w.b) > roost.sky.y0) && !(state.mode === 'focus' && pointer.down)) {
     const s = (w.t - w.b) / vh();
-    forces.push({ x: w.l + pointer.x * s, y: w.t - pointer.y * s, vx: pointer.vx * s * 0.35, vy: -pointer.vy * s * 0.35, radius: 0.62 / zoom.v, strength: Math.min(0.75, (speed - 0.25) * 0.4) });
+    forces.push({ x: w.l + pointer.x * s, y: w.t - pointer.y * s, vx: pointer.vx * s * 0.35, vy: -pointer.vy * s * 0.35, radius: 0.62 / zoom.v, strength: stir(speed) });
   }
   if (tracker) forces.push(...handleHands(tracker.update(now), now));
 
@@ -1329,7 +1387,7 @@ function tick(now: number) {
   lamp.power += (lit - lamp.power) * (calm ? 1 : 1 - Math.exp(-dt * 3));
   scene.lamp = lamp.power > 0.01 ? { x: lamp.x, y: lamp.y, radius: narrow() ? 1 : 1.55, power: lamp.power } : null;
   // 選玩法、看成績，或放著一陣子沒人碰時，鳥群自己盤旋
-  const resting = state.mode === 'flock' && !sketchOpen() && !hands0() && now - lastInput > 45_000 && !$<HTMLDialogElement>('about').open;
+  const resting = state.mode === 'flock' && !inSky() && !sketchOpen() && !hands0() && now - lastInput > 45_000 && !$<HTMLDialogElement>('about').open;
   const flying = !calm && ((state.mode === 'quiz' && quiz.view.k === 'idle') || resting);
   if (resting !== wasResting) {
     wasResting = resting;
@@ -1339,6 +1397,7 @@ function tick(now: number) {
   const sky = areaFor('flock');
   scene.mist = state.mode === 'quiz' && quiz.view.k === 'fog' ? 1 : 0;
   scene.wipe = quiz.wipe;
+  if (inSky() && !calm) flySky(now, dt);
   if (!yawHeld) yaw *= Math.exp(-dt * 0.9);
   scene.places = layout.places.map((p, i) => {
     if (flying) return flight(i, now / 1000, sky, p);

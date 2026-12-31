@@ -2,7 +2,7 @@ import { makeQuestion, shuffle, type Kind, type Question } from './bank';
 import { DRAWABLE, HOMES, LETTERS, STRIKING } from './questions';
 import type { Bird } from './types';
 
-export type ModeId = 'journey' | 'daily' | 'rush' | 'ai' | 'party' | 'bank';
+export type ModeId = 'journey' | 'daily' | 'rush' | 'ai' | 'party' | 'bank' | 'meet';
 
 export interface Rules {
   id: ModeId;
@@ -127,6 +127,8 @@ export const hourFor = (i: number) => (5.5 + i * 1.5) % 24;
 
 const RANKS: [number, string][] = [[0, '剛破殼'], [5, '雛鳥'], [15, '學飛中'], [35, '亞成鳥'], [65, '成鳥'], [95, '領頭鳥'], [125, '萬羽歸心']];
 export const rankOf = (seen: number) => [...RANKS].reverse().find(([n]) => seen >= n)![1];
+/** 下一個稱號，全部認識後沒有 */
+export const nextRank = (seen: number) => RANKS.find(([n]) => n > seen);
 
 export interface Entry {
   name: string;

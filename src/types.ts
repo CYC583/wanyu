@@ -33,8 +33,10 @@ export interface Place {
   /** 384px 圖層邊長對應的世界單位 */
   scale: number;
   yaw: number;
-  /** 0 = 原色，1 = 完全融入霧中 */
+  /** 0 = 原色，1 = 完全融入霧中，2 = 只剩剪影 */
   dim: number;
+  /** 正在飛：粒子跟著整隻鳥移動 */
+  fly?: boolean;
 }
 
 /** z=0 平面上看得到的世界範圍 */

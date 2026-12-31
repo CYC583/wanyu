@@ -1,22 +1,26 @@
-import { KIND_NAMES, defaultBank, fromTable, kindOf, makeQuestion, parseCsv, problemOf, toCsv, type BankStore, type Question } from './bank';
+import { KIND_NAMES, MAX_QUESTIONS, defaultBank, fromTable, kindOf, makeQuestion, parseCsv, problemOf, toCsv, type BankStore, type Question } from './bank';
 import { h } from './dom';
-import { assertSafeZip } from './unzipGuard';
+import { MAX_UNZIPPED, TooBig, cleanZip } from './unzipGuard';
 import type { Bird } from './types';
 
 const MAX_BYTES = 3_000_000;
+const mb = (n: number) => `${Number((n / 1_000_000).toFixed(1))} MB`;
+const LIMITS = `可以匯入 .xlsx 或 .csv，檔案 ${mb(MAX_BYTES)} 以內，最多 ${MAX_QUESTIONS} 題`;
 
-async function readFile(file: File): Promise<Question[]> {
-  if (file.size > MAX_BYTES) throw new Error('檔案超過 3 MB。');
+export async function readFile(file: File): Promise<Question[]> {
+  if (file.size > MAX_BYTES) throw new Error(`這個檔案有 ${mb(file.size)}，太大了。${LIMITS}。請刪掉圖片或分成幾個檔案。`);
   if (/\.xlsx$/i.test(file.name)) {
     const { readSheet } = await import('read-excel-file/browser');
-    const rows = await assertSafeZip(file).then(() => readSheet(file)).catch((e) => {
+    const rows = await cleanZip(file).then((clean) => readSheet(clean)).catch((e) => {
       console.error(e);
-      throw new Error('這不是有效的 Excel 檔，或內容太大。請另存成 .xlsx 再試。');
+      throw new Error(e instanceof TooBig
+        ? `檔案雖小，展開後的內容太多（上限 ${mb(MAX_UNZIPPED)}、5000 列）。${LIMITS}。請只留題目那張工作表，刪掉圖片和多餘的空白列，再另存新檔。`
+        : `這不是有效的 Excel 檔。${LIMITS}。請用 Excel 另存成 .xlsx 再試。`);
     });
     return fromTable(rows as unknown[][]);
   }
   if (/\.(csv|tsv|txt)$/i.test(file.name)) return fromTable(parseCsv(await file.text()));
-  throw new Error('支援 .xlsx 和 .csv。');
+  throw new Error(`不支援這種檔案。${LIMITS}。`);
 }
 
 function download(name: string, text: string) {
@@ -136,6 +140,7 @@ export function openEditor(dialog: HTMLDialogElement, store: BankStore, birds: B
       } }),
       h('button', { type: 'button', className: 'main', textContent: '完成', onclick: () => dialog.close() }),
       file),
+    h('p', { className: 'fine', textContent: `${LIMITS}。` }),
     status, names, rows);
   draw();
   status.textContent = `共 ${list.length} 題。`;

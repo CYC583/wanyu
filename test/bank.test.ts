@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
-import { assertSafeZip } from '../src/unzipGuard';
+import { readFile } from '../src/editor';
+import { cleanZip } from '../src/unzipGuard';
 import { DEFAULTS, defaultBank, fromTable, isRight, kindOf, letterPool, makeQuestion, orderScore, parseCsv, problemOf, sizeScore, toCsv } from '../src/bank';
 import type { Bird } from '../src/types';
 
@@ -75,13 +76,39 @@ describe('題庫', () => {
 });
 
 describe('匯入匯出的防護', () => {
+  it('儲存格寫在很遠的位置會被拒絕', async () => {
+    const name = Buffer.from('xl/worksheets/sheet1.xml');
+    const zip = (xml: string) => {
+      const body = Buffer.from(xml);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(name.length, 26);
+      const dir = Buffer.alloc(46);
+      dir.writeUInt32LE(0x02014b50, 0);
+      dir.writeUInt32LE(body.length, 20);
+      dir.writeUInt16LE(name.length, 28);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(1, 10);
+      end.writeUInt32LE(30 + name.length + body.length, 16);
+      return new Blob([Buffer.concat([local, name, body, dir, name, end])]);
+    };
+    await expect(cleanZip(zip('<row r="2"><c s="1" r="XFD1048576"/></row>'))).rejects.toThrow('範圍');
+    await expect(cleanZip(zip('<x:c r="&#65;1"/>'))).rejects.toThrow('範圍');
+    await cleanZip(zip('<row r="2"><c r="B2" t="s"/></row>'));
+  });
+  it('檔案不能用時，說明原因與可以用的大小', async () => {
+    await expect(readFile(new File([new Uint8Array(4_200_000)], '題庫.xlsx'))).rejects.toThrow(/有 4\.2 MB.*3 MB 以內，最多 300 題/);
+    await expect(readFile(new File(['x'], '題庫.pdf'))).rejects.toThrow(/不支援.*3 MB 以內/);
+    await expect(readFile(new File(['x'.repeat(50)], '題庫.xlsx'))).rejects.toThrow(/不是有效的 Excel.*3 MB 以內/);
+  });
   it('全形、前置空白的公式與換行字元都擋得住', () => {
     expect(toCsv([makeQuestion('＝1+1', ' =1', '\t@a', 'a\r=1')])).toContain(`'＝1+1,' =1,"'\t@a","a\r=1"`);
     expect(fromTable([['題目', '答案'], ['a\r\n=1', '翠鳥']])[0].text).toBe('a\n=1');
     expect(fromTable([['題目', '答案'], ['a\t\u0000b', '翠鳥']])[0].text).toBe('a b');
   });
   it('正常的 Excel 可以通過，解壓後過大的會被拒絕，即使謊報大小', async () => {
-    await assertSafeZip(new Blob([readFileSync('examples/題庫範例.xlsx')]));
+    expect(await readFile(new File([readFileSync('examples/題庫範例.xlsx')], '題庫範例.xlsx'))).toHaveLength(9);
     const body = deflateRawSync(Buffer.alloc(40_000_000));
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
@@ -94,6 +121,6 @@ describe('匯入匯出的防護', () => {
     end.writeUInt32LE(0x06054b50, 0);
     end.writeUInt16LE(1, 10);
     end.writeUInt32LE(30 + body.length, 16);
-    await expect(assertSafeZip(new Blob([Buffer.concat([local, body, dir, end])]))).rejects.toThrow('太大');
+    await expect(cleanZip(new Blob([Buffer.concat([local, body, dir, end])]))).rejects.toThrow('太大');
   });
 });

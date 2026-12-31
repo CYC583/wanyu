@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { get } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { bestGrid, focusLayout, lengthLayout, orderLayout, similarLayout, span } from '../src/layout';
+import { bestGrid, focusLayout, lengthLayout, orderLayout, roam, similarLayout, skyLayout, span } from '../src/layout';
 import { Follower, OneEuro, poseOf, type Point } from '../src/gestures';
 import { BIRDS, type Bird } from '../src/types';
 // @ts-expect-error 純 JS 模組
@@ -141,4 +141,29 @@ describe('本機伺服器', () => {
   it('送出檔案與安全標頭', async () => expect(await ask('/bank.ts')).toMatchObject({ status: 200, csp: expect.stringContaining("object-src 'none'") }));
   it.each(['/../package.json', '/%2e%2e/package.json', '/..%2fpackage.json', '/%00', '/%zz', '/nope'])('擋下 %s', async (p) => expect((await ask(p)).status).toBe(404));
   it('擋下外部網域（DNS rebinding）', async () => expect((await ask('/bank.ts', 'evil.example')).status).toBe(403));
+});
+
+describe('我的圖鑑', () => {
+  const birds = JSON.parse(readFileSync('public/data/birds.json', 'utf8')) as Bird[];
+  it('認識的在天上飛且不出界，還沒認識的是剪影，兩區不重疊', () => {
+    for (const area of [{ x0: -8, x1: 8, y0: 0.12, y1: 6.9 }, { x0: -2.2, x1: 2.2, y0: 0.12, y1: 6 }]) {
+      for (const n of [0, 1, 12, 60, 125]) {
+        const l = skyLayout(birds, (b) => b.id < n, area, 0.35);
+        for (const b of birds) {
+          const h = (p: { scale: number }) => (b.h / 384) * p.scale;
+          const home = l.places[b.id];
+          expect(home.dim).toBe(b.id < n ? 0 : 2);
+          if (b.id >= n) {
+            expect(home.y + h(home)).toBeLessThanOrEqual(n ? l.sky.y0 + 0.02 : area.y1);
+            continue;
+          }
+          for (const lure of [-1, 0, 1]) for (const t of [0, 7, 31, 200]) {
+            const p = roam(b, t, l.sky, home, { x: 1, y: 4 }, lure);
+            expect(p.y).toBeGreaterThanOrEqual(l.sky.y0);
+            expect(p.y + h(p)).toBeLessThanOrEqual(l.sky.y1 + 0.01);
+          }
+        }
+      }
+    }
+  });
 });

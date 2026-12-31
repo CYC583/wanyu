@@ -15,7 +15,7 @@ struct U {
   lamp: vec4f,     // 提燈 x y 半徑 強度
   burst: vec4f,    // 衝擊波 x y 經過秒數 強度
 };
-struct Bird { pos: vec3f, scale: f32, yaw: f32, dim: f32, dot: f32, foot: f32 };
+struct Bird { pos: vec3f, scale: f32, yaw: f32, dim: f32, dot: f32, foot: f32, carry: vec3f, pad: f32 };
 struct P { pos: vec3f, bird: u32, vel: vec3f, col: u32 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -115,6 +115,8 @@ fn simulate(@builtin(global_invocation_id) gid: vec3u) {
     rgb = mix(rgb, mix(vec3f(dot(rgb, vec3f(0.3, 0.59, 0.11))), vec3f(0.62, 0.67, 0.68), 0.55), min(1.0, mist * 1.3));
   }
 
+  // 飛行中的鳥整隻一起移動，粒子才不會落後而散形
+  p.pos += b.carry;
   let to = goal - p.pos;
   let dist = length(to);
   let stiff = mix(16.0, 42.0, r2 * r2);
@@ -249,6 +251,7 @@ fn emit(vi: u32, ii: u32, mirror: bool) -> V {
     lit = mix(lit, c.rgb * (vec3f(0.035, 0.05, 0.085) + warm), u.lamp.w);
   }
   var col = mix(lit, u.haze.rgb * mix(1.0, 0.3, u.lamp.w), clamp(b.dim * smoothstep(-2.0, -14.0, w.z) + dist * 0.12, 0.0, 0.92));
+  col = mix(col, u.haze.rgb * 0.3 + vec3f(0.012, 0.02, 0.026), 0.95 * step(1.5, b.dim));
   col += vec3f(1.0, 0.76, 0.42) * shock(p.pos.xy) * 0.75;
   if (mirror) {
     let depth = w.y;

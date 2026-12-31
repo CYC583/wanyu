@@ -275,6 +275,64 @@ export function flight(i: number, t: number, a: Area, base: Place): Place {
   return { x, y, z, scale: base.scale * 0.92, yaw: Math.max(-0.8, Math.min(0.8, Math.cos(s) * 0.7)), dim: 0 };
 }
 
+/** 圖鑑：認識的鳥分到上方的天空，還沒認識的在水邊站成剪影 */
+export function skyLayout(birds: Bird[], met: (b: Bird) => boolean, a: Area, head: number): Layout & { sky: Area } {
+  const known = birds.filter(met);
+  const rest = birds.filter((b) => !met(b));
+  const h = a.y1 - a.y0;
+  const share = !rest.length ? 0 : !known.length ? 1 : 0.24 + 0.36 * (rest.length / birds.length);
+  const shore = { ...a, y1: a.y0 + h * share };
+  const sky = { ...a, y0: shore.y1 + (known.length && rest.length ? head * 0.9 : 0), y1: a.y1 - head };
+  const places: Place[] = new Array(birds.length);
+  if (rest.length) {
+    const l = similarLayout(rest, { ...shore, y1: shore.y1 - head * (known.length ? 1 : 2) });
+    for (const b of rest) places[b.id] = { ...l.places[b.id], dim: 2 };
+  }
+  if (known.length) {
+    // 只認識一兩隻時，不讓牠大到塞滿天空
+    const l = similarLayout(known, sky);
+    const most = Math.min(sky.y1 - sky.y0, (sky.x1 - sky.x0) * 0.5) * 0.36 * TEX;
+    for (const b of known) places[b.id] = { ...l.places[b.id], scale: Math.min(l.places[b.id].scale, most / Math.max(b.w, b.h)) };
+  }
+  const x = (a.x0 + a.x1) / 2;
+  const labels = [{ text: '', x, y: a.y1 }, ...(rest.length ? [{ text: '', x, y: known.length ? shore.y1 : a.y1 - head }] : [])];
+  return { places, labels, sky };
+}
+
+/** 圖鑑裡的鳥各自飛，整隻都留在天空的範圍內。lure 大於 0 往 to 聚過去，小於 0 被驚飛 */
+export function roam(b: Bird, t: number, sky: Area, base: Place, to: { x: number; y: number }, lure: number): Place {
+  const u = hash(b.id);
+  const v = hash(b.id + 311);
+  const bw = (b.w / TEX) * base.scale;
+  const bh = (b.h / TEX) * base.scale;
+  const s = t * (0.13 + u * 0.09) + u * 6.283;
+  let x = (sky.x0 + sky.x1) / 2 + (sky.x1 - sky.x0) * (0.4 * Math.cos(s) + 0.1 * Math.sin(s * 2.3 + v * 6));
+  let y = sky.y0 + (sky.y1 - sky.y0 - bh) * (0.5 + 0.38 * Math.sin(s * 1.7 + v * 6.283) + 0.12 * Math.sin(t * 0.8 + v * 9));
+  if (lure > 0) {
+    // 聚成一圈慢慢轉，不會全部疊在同一點
+    const turn = v * 6.283 + t * (0.35 + u * 0.3);
+    const ring = 0.6 + u * 1.7;
+    const k = lure * (0.45 + 0.5 * v);
+    x += (to.x + Math.cos(turn) * ring - x) * k;
+    y += (to.y - bh / 2 + Math.sin(turn) * ring * 0.6 - y) * k;
+  } else if (lure < 0) {
+    const d = Math.hypot(x - to.x, y - to.y) || 1;
+    const k = (-lure * 2.6) / (1 + d * 0.35);
+    x += ((x - to.x) / d) * k;
+    y += ((y - to.y) / d) * k;
+  }
+  const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), n));
+  return {
+    x: clamp(x, sky.x0 + bw / 2, sky.x1 - bw / 2),
+    y: clamp(y, sky.y0, sky.y1 - bh),
+    z: -0.6 + 1.1 * Math.sin(s * 1.3 + v * 4),
+    scale: base.scale,
+    yaw: Math.max(-0.7, Math.min(0.7, Math.sin(s) * 0.8)),
+    dim: 0,
+    fly: true,
+  };
+}
+
 export interface Camera {
   win: Win;
   ex: number;
